@@ -9,15 +9,13 @@ pipeline {
     }
 
     environment {
-        // ID des credentials Docker Hub (Jenkins > Credentials)
         DOCKERHUB_CREDENTIALS_ID = 'dockerhub-cred'
-
-        // Noms des images Docker Hub
-        IMAGE_NAME_SERVER = 'wiemkbaier/mern-server'
-        IMAGE_NAME_CLIENT = 'wiemkbaier/mern-client'
+        IMAGE_NAME_SERVER = 'linasakiss/mern-server'
+        IMAGE_NAME_CLIENT = 'linasakiss/mern-client'
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 checkout scm
@@ -25,6 +23,9 @@ pipeline {
         }
 
         stage('Build Server Image') {
+            when {
+                changeset "server/**"
+            }
             steps {
                 dir('server') {
                     script {
@@ -35,6 +36,9 @@ pipeline {
         }
 
         stage('Build Client Image') {
+            when {
+                changeset "client/**"
+            }
             steps {
                 dir('client') {
                     script {
@@ -44,35 +48,63 @@ pipeline {
             }
         }
 
-        stage('Scan Server Image') {
+        stage('Scan Images with Trivy (Server)') {
+            when {
+                changeset "server/**"
+            }
             steps {
                 script {
                     bat """
-                    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 0 --severity LOW,MEDIUM,HIGH,CRITICAL ${IMAGE_NAME_SERVER}:latest
+                    docker run --rm ^
+                    -v %cd%:/scan ^
+                    aquasec/trivy:latest image ${IMAGE_NAME_SERVER}:latest
                     """
                 }
             }
         }
 
-        stage('Scan Client Image') {
+        stage('Scan Images with Trivy (Client)') {
+            when {
+                changeset "client/**"
+            }
             steps {
                 script {
                     bat """
-                    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 0 --severity LOW,MEDIUM,HIGH,CRITICAL ${IMAGE_NAME_CLIENT}:latest
+                    docker run --rm ^
+                    -v %cd%:/scan ^
+                    aquasec/trivy:latest image ${IMAGE_NAME_CLIENT}:latest
                     """
                 }
             }
         }
 
         stage('Push Images to Docker Hub') {
+            when {
+                anyOf {
+                    changeset "server/**"
+                    changeset "client/**"
+                }
+            }
             steps {
                 script {
                     docker.withRegistry('', DOCKERHUB_CREDENTIALS_ID) {
-                        dockerImageServer.push('latest')
-                        dockerImageClient.push('latest')
+                        if (dockerImageServer) {
+                            dockerImageServer.push('latest')
+                        }
+                        if (dockerImageClient) {
+                            dockerImageClient.push('latest')
+                        }
                     }
                 }
             }
         }
     }
+
+    post {
+        always {
+            echo "Cleaning unused Docker images and containers..."
+            bat "docker system prune -af"
+        }
+    }
 }
+
